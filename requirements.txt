@@ -1,0 +1,7 @@
+aiogram==3.13.1
+fastapi==0.115.5
+uvicorn==0.30.6
+supabase==2.4.0
+python-dateutil==2.9.0
+pydantic==2.8.2
+openai==1.54.3

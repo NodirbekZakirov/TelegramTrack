@@ -3,6 +3,7 @@ import io
 import csv
 from typing import Optional
 from datetime import date, timedelta
+from app.utils import get_today
 from supabase import create_client, Client
 from app.schemas import ExpenseIn, ExpenseOut
 from app.storage.base import ExpenseStore
@@ -160,7 +161,7 @@ class SupabaseStore(ExpenseStore):
         return output.getvalue().encode("utf-8")
 
     async def sum_last_n_days(self, user_id: int, days: int) -> float:
-        end_date = date.today()
+        end_date = get_today()
         start_date = end_date - timedelta(days=days - 1)
         
         result = self.client.table("expenses")\
@@ -177,8 +178,9 @@ class SupabaseStore(ExpenseStore):
         return sum(row["amount"] for row in result.data)
 
     async def top_categories_last_n_days(self, user_id: int, days: int, limit: int = 3) -> list[tuple[str, float]]:
-        end_date = date.today()
+        end_date = get_today()
         start_date = end_date - timedelta(days=days - 1)
+
         
         result = self.client.table("expenses")\
             .select("category, amount")\

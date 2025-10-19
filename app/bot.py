@@ -70,16 +70,21 @@ async def add_expense_start(message: Message, state: FSMContext):
         reply_markup=get_amount_quick_buttons()
     )
 
-@router.callback_query(F.data.startswith("amount:"))
-async def amount_selected(callback: CallbackQuery, state: FSMContext):
-    amount = float(callback.data.split(":")[1])
-    await state.update_data(amount=amount)
-    await state.set_state(Add.currency)
-    await callback.message.edit_text(
-        f"✅ Сумма: {format_amount(amount, 'UZS')}\n\n💱 Выберите валюту:",
-        reply_markup=get_currency_keyboard()
-    )
-    await callback.answer()
+    @router.callback_query(F.data.startswith("amount:"), StateFilter(Add.amount))
+    async def amount_selected(callback: CallbackQuery, state: FSMContext):
+        raw = callback.data.split(":", 1)[1]
+        # Если это чистое число (в т.ч. "10000" или "10000.0") — берём как float.
+        # Иначе — пропускаем через parse_amount (он сам выкинет всё лишнее и провалидирует).
+        amount = float(raw) if raw.replace(".", "", 1).isdigit() else parse_amount(raw)
+
+        await state.update_data(amount=amount)
+        await state.set_state(Add.currency)
+        await callback.message.edit_text(
+            f"✅ Сумма: {format_amount(amount, 'UZS')}\n\n💱 Выберите валюту:",
+            reply_markup=get_currency_keyboard()
+        )
+        await callback.answer()
+
 
 @router.callback_query(F.data == "calculator", StateFilter(Add.amount))
 async def show_calculator(callback: CallbackQuery, state: FSMContext):

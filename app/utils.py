@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import datetime, date, timedelta
 from dateutil import tz
 
@@ -13,25 +14,43 @@ def get_yesterday() -> date:
     return get_today() - timedelta(days=1)
 
 def format_amount(amount: float, currency: str = "UZS") -> str:
+    # защитимся от Decimal/строк
+    try:
+        amount = float(amount)
+    except Exception:
+        amount = 0.0
     if currency == "UZS":
         return f"{int(amount):,} {currency}".replace(",", " ")
     return f"{amount:,.2f} {currency}"
 
 def parse_amount(text: str) -> float:
+    """
+    Устойчивый парсер суммы:
+    - выбрасывает любые символы, кроме цифр и одной точки
+    - не даёт 0 и слишком большие значения
+    """
     try:
-        cleaned = text.strip().replace(" ", "").replace(",", "")
+        if text is None:
+            raise ValueError
+        cleaned = re.sub(r"[^0-9.]", "", text.strip())
+        # если несколько точек, оставим только первую
+        if cleaned.count(".") > 1:
+            first, *rest = cleaned.split(".")
+            cleaned = first + "." + "".join(rest)
+        if not cleaned or cleaned == ".":
+            raise ValueError
         amount = float(cleaned)
-        if amount <= 0 or amount >= 1e9:
-            raise ValueError("Amount out of range")
+        if not (0 < amount < 1e9):
+            raise ValueError
         return amount
     except Exception:
-        raise ValueError("Invalid amount format")
+        raise ValueError("Неверный формат суммы")
 
 def parse_date(text: str) -> date:
     try:
         return datetime.strptime(text.strip(), "%Y-%m-%d").date()
     except Exception:
-        raise ValueError("Invalid date format. Use YYYY-MM-DD")
+        raise ValueError("Неверный формат даты. Используйте YYYY-MM-DD")
 
 def validate_category(category: str) -> bool:
     valid_categories = ["🍲 Еда", "🚕 Транспорт", "🧾 Коммуналка", "🛍 Покупки", "💊 Здоровье", "🗂 Другое"]
@@ -44,7 +63,7 @@ def format_expense_card(amount: float, currency: str, category: str, note: str, 
     ]
     if note:
         lines.append(f"📝 Заметка: {note}")
-    
+
     today = get_today()
     if tx_date == today:
         date_str = "Сегодня"
@@ -52,7 +71,6 @@ def format_expense_card(amount: float, currency: str, category: str, note: str, 
         date_str = "Вчера"
     else:
         date_str = tx_date.strftime("%Y-%m-%d")
-    
+
     lines.append(f"📅 Дата: {date_str}")
-    
     return "\n".join(lines)

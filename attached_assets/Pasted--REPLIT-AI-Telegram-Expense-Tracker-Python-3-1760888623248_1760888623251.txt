@@ -1,0 +1,334 @@
+📋 МАСТЕР-ПРОМПТ ДЛЯ REPLIT AI
+
+Задача: Собрать кнопочный Telegram-бот “Expense Tracker” на Python 3.11 + aiogram v3 + FastAPI (webhook) + Supabase.
+Экономия кредитов:
+
+По умолчанию без ИИ (ни GPT, ни Whisper).
+
+Отдельная команда /advice включает один вызов ChatGPT (gpt-4o-mini) с жёсткими лимитами токенов.
+
+Голос выключен (Whisper не используем в тесте).
+
+Никаких фоновых/повторных LLM-запросов.
+
+0) Попроси у меня и подожди, пока добавлю Secrets (ENV) в Replit
+
+Скажи, чтобы я занёс в Secrets:
+
+TELEGRAM_BOT_TOKEN=...
+SUPABASE_URL=...
+SUPABASE_ANON_KEY=...
+PUBLIC_URL=https://<мой>.replit.dev
+TZ=Asia/Tashkent
+
+# Режимы экономии:
+USE_GPT=false         # по умолчанию рекомендации выключены
+OPENAI_API_KEY=...    # нужен только если USE_GPT=true
+
+# Жёсткие лимиты для GPT:
+GPT_MODEL=gpt-4o-mini
+GPT_MAX_INPUT_TOKENS=1200
+GPT_MAX_OUTPUT_TOKENS=250
+GPT_TIMEOUT_SECONDS=15
+
+
+Если чего-то нет — попроси у меня. Не запускать код, пока не появятся все нужные переменные.
+
+1) Зависимости (минимум)
+
+Создай requirements.txt:
+
+aiogram==3.*
+fastapi==0.115.*
+uvicorn==0.30.*
+supabase==2.4.*
+python-dateutil==2.9.*
+pydantic==2.8.*
+
+
+Важно: НЕ добавляй openai и другие SDK, пока USE_GPT=true. Если USE_GPT=false, модуль openai не ставим.
+
+2) Архитектура проекта
+/app
+  main.py                 # FastAPI + webhook + startup (установка webhook)
+  bot.py                  # aiogram Dispatcher/Router, FSM и хэндлеры
+  keyboards.py            # генерация Reply/Inline клавиатур
+  storage/
+    __init__.py
+    base.py               # интерфейс хранилища
+    supabase_store.py     # реализация на Supabase
+  analytics.py            # простые метрики: суммы/категории/месяц
+  advice.py               # ИИ-рекомендации (GPT) c лимитами/таймаутами
+  schemas.py              # Pydantic модели
+  utils.py                # форматирование сумм, дата/время, валидации
+README.md
+
+3) Таблица Supabase (SQL)
+
+Создай через SQL Editor:
+
+create extension if not exists "uuid-ossp";
+
+create table if not exists public.expenses (
+  id uuid primary key default uuid_generate_v4(),
+  user_id bigint not null,
+  amount numeric not null check (amount > 0 and amount < 1e9),
+  currency text not null,
+  category text not null,
+  note text,
+  tx_date date not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_expenses_user_date on public.expenses (user_id, tx_date);
+create index if not exists idx_expenses_created_at on public.expenses (created_at desc);
+
+4) Кнопочный UX и функционал (без ИИ)
+
+Главное меню (ReplyKeyboard):
+
+➕ Добавить расход
+
+📅 Сегодня
+
+🗓 Месяц
+
+↩️ Отменить последнюю
+
+📤 Экспорт
+
+💡 Советы ← вызывает /advice (см. ниже)
+
+Мастер “Добавить расход” (FSM, Inline-кнопки):
+
+Сумма
+Быстрые кнопки: 1K, 5K, 10K, 20K, 50K, 100K (UZS)
+Кнопка «Калькулятор» → цифровые кнопки 1..9, 0, ⌫, Готово (накапливаем число).
+
+Валюта — оставить только UZS (тест)
+
+Категория — 🍲 Еда, 🚕 Транспорт, 🧾 Коммуналка, 🛍 Покупки, 💊 Здоровье, 🗂 Другое
+
+Заметка — Inline: «Без заметки» / «Добавить заметку» (при выборе — ожидать одно короткое текст-сообщение)
+
+Дата — «Сегодня», «Вчера», «Другая (YYYY-MM-DD)
+
+Подтверждение — карточка расходов, кнопки: ✅ Сохранить / редактировать шаги / ❌ Отмена.
+После сохранения — показать “✅ 10 000 UZS · Еда (сегодня: 55 000 UZS)” и вернуть в главное меню.
+
+Команды:
+
+/start — приветствие + показ главного меню; сброс FSM
+
+/help — краткая справка
+
+“📅 Сегодня” — сумма за сегодня по UZS
+
+“🗓 Месяц” — сумма за текущий месяц + топ-3 категории
+
+“↩️ Отменить последнюю” — показать последнюю запись и спросить подтверждение удаления
+
+“📤 Экспорт” — CSV за текущий месяц (сгенерировать в памяти и отправить файлом)
+
+Важно: Всё это работает без GPT и без Whisper.
+
+5) Модели данных
+
+schemas.py:
+
+from pydantic import BaseModel, Field
+from datetime import datetime, date
+
+class ExpenseIn(BaseModel):
+    user_id: int
+    amount: float
+    currency: str = "UZS"
+    category: str
+    note: str = ""
+    tx_date: date
+
+class ExpenseOut(ExpenseIn):
+    id: str
+    created_at: datetime
+
+6) Хранилище (интерфейс и реализация)
+
+storage/base.py:
+
+class ExpenseStore:
+    async def save(self, e: "ExpenseIn") -> "ExpenseOut": ...
+    async def last_by_user(self, user_id: int) -> "ExpenseOut | None": ...
+    async def delete(self, id: str) -> None: ...
+    async def sum_today(self, user_id: int, today) -> float: ...
+    async def sum_month(self, user_id: int, year: int, month: int) -> float: ...
+    async def top_categories_month(self, user_id: int, year: int, month: int, limit: int = 3) -> list[tuple[str, float]]: ...
+    async def export_month_csv(self, user_id: int, year: int, month: int) -> bytes: ...
+
+
+storage/supabase_store.py: реализуй весь интерфейс через официальный supabase SDK. Не логируй секреты. Обрабатывай пустые результаты и ошибки.
+
+7) Сервер и вебхук
+
+app/main.py:
+
+FastAPI: GET /healthz -> "ok", POST /telegram/webhook (прокидывает update в aiogram Dispatcher).
+
+На startup: если есть PUBLIC_URL — выполнить setWebhook на PUBLIC_URL/telegram/webhook.
+
+Uvicorn: 0.0.0.0:$PORT.
+
+.replit:
+
+run = "python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+
+
+Опорный фрагмент (ориентир):
+
+from fastapi import FastAPI, Request
+from aiogram import Bot, Dispatcher, types
+import os, asyncio
+
+app = FastAPI()
+bot = Bot(os.environ["TELEGRAM_BOT_TOKEN"])
+dp = Dispatcher()
+
+@app.get("/healthz")
+async def healthz():
+    return "ok"
+
+@app.post("/telegram/webhook")
+async def telegram_webhook(request: Request):
+    data = await request.json()
+    update = types.Update.model_validate(data)
+    await dp.feed_update(bot, update)
+    return {"ok": True}
+
+@app.on_event("startup")
+async def on_startup():
+    public_url = os.getenv("PUBLIC_URL")
+    if public_url:
+        await bot.set_webhook(f"{public_url}/telegram/webhook")
+
+8) ИИ-рекомендации (ChatGPT) — ТОЛЬКО ПО КОМАНДЕ /advice
+
+Цель: Один вызов GPT, короткий ответ (до ~200–250 токенов).
+Когда: Пользователь нажимает «💡 Советы» или пишет /advice.
+Что делать:
+
+Считать итоги за последние 30 дней (UZS) + топ-категории.
+
+Сформировать сухое резюме данных и один запрос к GPT:
+
+Модель: ${GPT_MODEL} (по умолчанию gpt-4o-mini)
+
+Лимиты: max_tokens=${GPT_MAX_OUTPUT_TOKENS}, truncate вход до ${GPT_MAX_INPUT_TOKENS}
+
+Таймаут: ${GPT_TIMEOUT_SECONDS}
+
+Никаких повторных запросов/стриминга.
+
+Вернуть 3–5 конкретных советов в стиле чек-листа (например: «поставить лимит на “Еда” 1 200 000 UZS/мес; включить правило 24 часов на импульсные покупки; автоперевод 10% в сбережения»).
+
+Если USE_GPT=false или нет OPENAI_API_KEY — ответить локальным шаблоном без GPT:
+
+«У вас X UZS за 30 дней. Топ категории: … Советы: 1) лимит по топ-категории −10% в след. месяце; 2) один безналичный день в неделю; 3) автопополнение накоплений на 5–10%.»
+
+Опорный каркас advice.py (ориентир):
+
+import os, math
+from typing import List, Tuple
+
+USE_GPT = os.getenv("USE_GPT", "false").lower() == "true"
+
+def build_summary_text(total_uzs: float, top_cats: List[Tuple[str, float]]) -> str:
+    lines = [f"Total 30d (UZS): {int(total_uzs)}"]
+    for name, val in top_cats[:3]:
+        lines.append(f"{name}: {int(val)}")
+    return "\n".join(lines)
+
+async def get_advice_text(total_uzs: float, top_cats: List[Tuple[str, float]]):
+    if not USE_GPT or not os.getenv("OPENAI_API_KEY"):
+        # Фолбек без GPT:
+        tips = [
+          "Поставьте месячный лимит на топ-категорию (-10%).",
+          "Выделите 'день без трат' 1 раз в неделю.",
+          "Автосписание 5–10% на сбережения в начале месяца."
+        ]
+        return "Итоги 30 дней (локально):\n" + build_summary_text(total_uzs, top_cats) + \
+               "\n\nСоветы:\n- " + "\n- ".join(tips)
+
+    # Ниже — ИИ-ветка (вызов openai) — подключать только если USE_GPT=true
+    from openai import OpenAI
+    client = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+    sys = ("You are a personal finance assistant. Be concise. "
+           "Return 3-5 actionable, concrete tips based on the data.")
+    user = ("Here is my last-30-days expense summary in UZS with top categories.\n"
+            + build_summary_text(total_uzs, top_cats) +
+            "\nConstraints: bullet list, <=250 tokens, no fluff.")
+    rsp = client.chat.completions.create(
+        model=os.getenv("GPT_MODEL","gpt-4o-mini"),
+        messages=[{"role":"system","content":sys},{"role":"user","content":user}],
+        max_tokens=int(os.getenv("GPT_MAX_OUTPUT_TOKENS","250")),
+        timeout=int(os.getenv("GPT_TIMEOUT_SECONDS","15"))
+    )
+    return rsp.choices[0].message.content.strip()
+
+
+Правило: НИКОГДА не вызывать GPT вне /advice. Никаких автодогадок категорий через GPT. Всё остальное — кнопки и локальная логика.
+
+9) Ключевые «опоры кода» (на это ориентируйся)
+
+FSM: Add.amount → Add.currency → Add.category → Add.note → Add.date → Add.confirm.
+
+Форматирование сумм: UZS без дробей, с разбивкой тысяч (например, 10 000 UZS).
+
+Дата: По умолчанию сегодня по TZ=Asia/Tashkent; «вчера» = сегодня−1.
+
+Валидации: 0 < amount < 1e9.
+
+Экспорт: CSV в памяти, колонки: date,amount,currency,category,note.
+
+/month: сумма + топ-3 категории (UZS).
+
+/today: сумма за сегодня (UZS).
+
+Удаление: «↩️ Отменить последнюю» — показать карточку последней записи и спросить подтверждение Inline.
+
+10) Качество и проверка
+
+После сборки выведи мне:
+
+Список файлов и кратко, что в них.
+
+Команду запуска (.replit и uvicorn).
+
+Как поставить вебхук:
+
+https://api.telegram.org/bot<TOKEN>/setWebhook?url=${PUBLIC_URL}/telegram/webhook
+
+
+Как проверить:
+
+GET ${PUBLIC_URL}/healthz → ok
+
+/start в Telegram → главное меню
+
+сценарий «➕ Добавить расход» полностью
+
+/today, /month, «↩️ Отменить последнюю», «📤 Экспорт»
+
+/advice при USE_GPT=false и при USE_GPT=true
+
+Если USE_GPT=true, сообщи точные оценки токенов и как избежать лишних расходований (никаких повторных запросов).
+
+11) Нельзя/нужно
+
+❌ Нельзя: скрытые фоновые GPT-вызовы, стриминг, многократные подсказки.
+
+❌ Нельзя: держать открытые сетевые запросы без таймаутов.
+
+✅ Нужно: дружелюбные сообщения об ошибках и лёгкий выход /cancel.
+
+✅ Нужно: не логировать секреты; логировать только действия (без PII).
+
+Сделай всё по ТЗ. Когда закончишь, выведи финальный чек-лист с командами и ссылками для теста.

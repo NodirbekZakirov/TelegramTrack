@@ -361,3 +361,22 @@ async def show_advice(message: Message):
         await message.answer(advice)
     except Exception as e:
         await message.answer(f"❌ Ошибка при получении советов: {str(e)}")
+
+
+@router.message(Command("start"))
+async def cmd_start(message: Message, state: FSMContext):
+    print("HANDLER: /start from", message.from_user.id)
+    await state.clear()
+    await message.answer(
+        "👋 Добро пожаловать в Expense Tracker!\n\n"
+        "Выберите действие из меню ниже:",
+        reply_markup=get_main_menu()
+    )
+
+@router.message(F.text == "➕ Добавить расход")
+async def add_expense_start(message: Message, state: FSMContext):
+    print("HANDLER: add_expense_start", message.from_user.id)
+    await state.set_state(Add.amount)
+    await state.update_data(calculator_value="")
+    await message.answer("💰 Выберите сумму или используйте калькулятор:",
+                         reply_markup=get_amount_quick_buttons())
